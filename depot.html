@@ -690,6 +690,7 @@ dialog>strong{display:block;font-size:15px;font-weight:850;color:var(--blue-mp);
         <button class="chip" id="cf-todo" aria-pressed="false" type="button">À faire</button>
       </div>
       <div class="clist" id="cList"></div>
+      <button type="button" class="secondary" id="mcNew" style="width:100%;margin-top:10px">＋ Créer un centre (pas encore dans l'Excel)</button>
     </div>
   </section>
 
@@ -860,6 +861,33 @@ dialog>strong{display:block;font-size:15px;font-weight:850;color:var(--blue-mp);
   <div style="padding:12px 14px 0"><input type="search" id="aliasQ" placeholder="🔎 Rechercher un centre…" oninput="drawAlias()"></div>
   <div style="padding:6px 14px 0;font-size:12.5px;color:#64748b">Le nom des BL s'affichera à la place du nom du fichier Excel. ⭐ = centres des BL.</div>
   <div id="aliasList" style="flex:1;overflow:auto;padding:10px 14px calc(env(safe-area-inset-bottom) + 14px)"></div>
+</div>
+<div id="mcDlg" class="ovl" style="display:none" role="dialog" aria-modal="true" aria-labelledby="mcDlgT">
+  <div class="ovlBox">
+    <h3 id="mcDlgT" style="margin:0 0 4px">Nouveau centre (hors Excel)</h3>
+    <div class="hint" style="margin-bottom:10px">Pour un centre qui n'est pas encore dans l'Excel. Vous pourrez le relier à sa ligne de l'Excel quand elle y sera ajoutée.</div>
+    <label class="lbl" for="mcEt">Établissement</label><input id="mcEt" type="text" placeholder="Ex. CLINIQUE DE L'ALLIANCE">
+    <div style="display:grid;grid-template-columns:1fr 90px;gap:8px;margin-top:8px">
+      <div><label class="lbl" for="mcLo">Ville</label><input id="mcLo" type="text" autocapitalize="characters"></div>
+      <div><label class="lbl" for="mcDp">Dépt</label><input id="mcDp" type="text" inputmode="numeric" maxlength="3"></div>
+    </div>
+    <label class="lbl" for="mcVe" style="margin-top:8px">Vendeur</label><select id="mcVe"></select>
+    <div class="err hidden" id="mcErr" role="alert" style="margin-top:8px"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px">
+      <button type="button" class="secondary" id="mcCancel">Annuler</button>
+      <button type="button" class="primary" id="mcOk">Créer</button>
+    </div>
+    <button type="button" class="secondary hidden" id="mcDel" style="width:100%;margin-top:8px;color:#b91c1c">Supprimer ce centre</button>
+  </div>
+</div>
+<div id="mcLink" style="display:none;position:fixed;inset:0;z-index:9000;background:var(--bg-body,#f4f6fb);flex-direction:column">
+  <div style="display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;background:#fff;border-bottom:1px solid #e2e8f0">
+    <button type="button" class="secondary" style="min-height:40px;padding:6px 14px" id="mcLinkX">✕</button>
+    <b style="flex:1;color:#042a72;font-size:16px">Relier à une entrée de l'Excel</b>
+  </div>
+  <div style="padding:12px 14px 0"><input type="search" id="mcLinkQ" placeholder="🔎 Rechercher dans l'Excel…"></div>
+  <div style="padding:6px 14px 0;font-size:12.5px;color:#64748b">Le centre créé disparaît au profit de l'entrée Excel choisie : son association aux BL, son tampon et l'historique de ses inventaires sont repris.</div>
+  <div id="mcLinkList" style="flex:1;overflow:auto;padding:10px 14px calc(env(safe-area-inset-bottom) + 14px)"></div>
 </div>
 <script src="assets/local-db.js"></script>
 <script src="assets/centres-xl.js"></script>
@@ -1118,6 +1146,7 @@ function setProgData(d){
     if(!c){ c={cc:a[1],et:a[2],dp:a[3],lo:a[4],ve:a[5],zo:a[6],st:String(a[0]||"").trim().toUpperCase(),items:[]}; P.centres.set(a[1],c); }
     c.items.push(a);
   });
+  addManualCentres();
   const vc=new Map();
   P.centres.forEach(c=>vc.set(c.ve,(vc.get(c.ve)||0)+1));
   P.vendors=[...vc.entries()].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),"fr"));
@@ -1165,6 +1194,7 @@ function renderCentres(){
   const total=list.length;
   list.slice(0,80).forEach(c=>{
     const badges=h("div",{class:"badges"});
+    if(c.manual){ badges.append(h("span",{class:"badge exp"},"Créé hors Excel")); const m=excelTwin(c); if(m) badges.append(h("span",{class:"badge todo"},"Trouvé dans l'Excel : à relier")); }
     if(c.st==="A FAIRE") badges.append(h("span",{class:"badge todo"},"À faire"));
     else if(c.st==="FAIT") badges.append(h("span",{class:"badge fait"},"Fait (Excel)"));
     const done=lsGet("done:"+P.data.sheet+":"+c.cc);
@@ -1174,7 +1204,7 @@ function renderCentres(){
     box.append(h("button",{class:"citem",type:"button",onclick:()=>startProg(c)},
       h("span",{class:"cn"},al?al.nom:c.et),
       al&&normText(al.nom)!==normText(c.et)?h("span",{class:"cm2",style:"font-weight:700"},"Excel : "+c.et):null,
-      h("span",{class:"cm2"},c.lo+" ("+c.dp+") · "+c.items.length+" ligne"+(c.items.length>1?"s":"")+who),
+      h("span",{class:"cm2"},[c.lo,c.dp?"("+c.dp+")":""].filter(Boolean).join(" ")+" · "+(c.manual?"lignes ajoutées sur place":c.items.length+" ligne"+(c.items.length>1?"s":""))+who),
       badges));
   });
   if(total>80) box.append(h("div",{class:"hint"},(total-80)+" autres centres : affinez la recherche."));
@@ -1192,6 +1222,84 @@ function startProg(c){
   loadDraft();
   S.progCentre=c; paintProgHead();
   enterWork();
+}
+
+/* ================= Centres créés hors Excel ================= */
+// Gardés sur l'appareil (clé « progManual ») ; reliés plus tard à leur ligne de l'Excel.
+let MC=[];
+async function mcLoad(){ try{ const v=await kvGet("progManual"); MC=Array.isArray(v)?v:[]; }catch(e){ MC=[]; } }
+async function mcSave(){ await kvSet("progManual",MC); }
+function addManualCentres(){
+  MC.filter(m=>!m.linkedCc).forEach(m=>{ if(!P.centres.has(m.cc)) P.centres.set(m.cc,{cc:m.cc,et:m.et,dp:m.dp||"",lo:m.lo||"",ve:m.ve||"",zo:"",st:"",items:[],manual:true}); });
+}
+function excelTwin(c){
+  if(!c||!c.manual) return null; const k=keyName(c.et); if(!k) return null;
+  let best=null;
+  P.centres.forEach(x=>{ if(x.manual||best) return; const kx=keyName(x.et); if(kx && (kx===k || (k.length>5 && (kx.includes(k)||k.includes(kx)))) && (!c.dp||!x.dp||String(x.dp)===String(c.dp))) best=x; });
+  return best;
+}
+function openMcDlg(c){
+  const m=c?MC.find(x=>x.cc===c.cc):null;
+  $("mcDlgT").textContent=m?"Centre créé hors Excel":"Nouveau centre (hors Excel)";
+  $("mcOk").textContent=m?"Enregistrer":"Créer";
+  $("mcEt").value=m?m.et:""; $("mcLo").value=m?m.lo:""; $("mcDp").value=m?m.dp:"";
+  const sel=$("mcVe"); sel.replaceChildren(h("option",{value:""},"(sans vendeur)"));
+  P.vendors.forEach(([v])=>{ if(v&&v!=="-") sel.append(h("option",{value:v},v)); });
+  sel.value=m?(m.ve||""):(P.vendor||"");
+  $("mcDel").classList.toggle("hidden",!m); showErr("mcErr","");
+  $("mcDlg").dataset.cc=m?m.cc:""; $("mcDlg").style.display="flex"; setTimeout(()=>{ if(!m) $("mcEt").focus(); },50);
+}
+$("mcNew").addEventListener("click",()=>openMcDlg(null));
+$("mcCancel").addEventListener("click",()=>{ $("mcDlg").style.display="none"; });
+$("mcOk").addEventListener("click",async()=>{
+  const et=$("mcEt").value.trim().toUpperCase(); if(!et){ showErr("mcErr","Indiquez le nom de l'établissement."); return; }
+  const now=new Date().toISOString(), cc0=$("mcDlg").dataset.cc;
+  let m=cc0?MC.find(x=>x.cc===cc0):null;
+  if(!m){ m={cc:"NOUV-"+Date.now().toString(36).toUpperCase(),created_at:now}; MC.push(m); }
+  Object.assign(m,{et,lo:$("mcLo").value.trim().toUpperCase(),dp:$("mcDp").value.trim(),ve:$("mcVe").value,updated_at:now});
+  await mcSave(); $("mcDlg").style.display="none";
+  P.centres.delete(m.cc); addManualCentres(); renderCentres();
+  if(S.progCentre&&S.progCentre.cc===m.cc){ Object.assign(S.progCentre,P.centres.get(m.cc)); S.ctx.et=m.et; S.ctx.lo=m.lo; S.ctx.dp=m.dp; S.ctx.ve=m.ve; paintProgHead(); suggestStamp(true); }
+  else if(!cc0) startProg(P.centres.get(m.cc));
+});
+$("mcDel").addEventListener("click",async()=>{
+  const cc=$("mcDlg").dataset.cc; if(!cc||!confirm("Supprimer ce centre créé hors Excel ?")) return;
+  MC=MC.filter(x=>x.cc!==cc); await mcSave(); P.centres.delete(cc); $("mcDlg").style.display="none";
+  if(S.progCentre&&S.progCentre.cc===cc) $("back").click(); renderCentres();
+});
+let mcLinking=null;
+function openMcLink(c){ mcLinking=c; $("mcLinkQ").value=""; $("mcLink").style.display="flex"; drawMcLink(); }
+$("mcLinkX").addEventListener("click",()=>{ $("mcLink").style.display="none"; });
+$("mcLinkQ").addEventListener("input",drawMcLink);
+function drawMcLink(){
+  const c=mcLinking, q=normText($("mcLinkQ").value).trim(), kc=keyName(c.et), box=$("mcLinkList"); box.replaceChildren();
+  let l=[...P.centres.values()].filter(x=>!x.manual);
+  if(q) l=l.filter(x=>normText(x.et+" "+x.lo+" "+x.cc).includes(q));
+  const twin=excelTwin(c);
+  const score=x=>(twin&&x.cc===twin.cc?5000:0)+(c.dp&&String(x.dp)===String(c.dp)?300:0)+(c.lo&&normText(x.lo)===normText(c.lo)?200:0)+(kc&&keyName(x.et)&&(kc.includes(keyName(x.et))||keyName(x.et).includes(kc))?100:0)+(c.ve&&x.ve===c.ve?20:0);
+  l=l.sort((a,b)=>score(b)-score(a)||a.et.localeCompare(b.et,"fr")).slice(0,80);
+  if(!q && !l.some(x=>score(x)>=100)) box.append(h("div",{class:"hint"},"Aucune entrée de l'Excel ne ressemble à ce centre pour l'instant : mettez l'Excel à jour quand il aura été ajouté, ou cherchez-le ci-dessus."));
+  l.forEach(x=>box.append(h("button",{type:"button",class:"citem",onclick:()=>linkManual(c,x)},
+    h("span",{class:"cn"},x.et+(twin&&x.cc===twin.cc?"  ✓ proposé":"")),
+    h("span",{class:"cm2"},x.lo+" ("+x.dp+") · code client "+x.cc+(x.ve&&x.ve!=="-"?" · "+x.ve:"")+" · "+x.items.length+" ligne"+(x.items.length>1?"s":"")))));
+}
+async function linkManual(c,x){
+  if(!confirm("Relier « "+c.et+" » à l'entrée Excel « "+x.et+" » (code client "+x.cc+") ?\n\nLe centre créé sera remplacé par celui de l'Excel.")) return;
+  try{
+    // association aux BL (et donc tampon) reprise par l'entrée Excel
+    await sbLoadList();
+    for(const r of sbRows.filter(r=>r.code_client===c.cc)){ if(!aliasOf(x.cc)){ await _supabase.from(SB_TABLE).update({code_client:x.cc}).eq("id",r.id); r.code_client=x.cc; } else { await _supabase.from(SB_TABLE).update({code_client:null}).eq("id",r.id); r.code_client=null; } }
+    // historique des inventaires de la fiche centre
+    try{ const inv=await LocalDB.rows("inventaires"); for(const r of inv.filter(r=>r.code_client===c.cc)) await LocalDB.raw.rowPut("inventaires",Object.assign({},r,{code_client:x.cc,excel:P.data?P.data.sheet:r.excel})); }catch(e){ console.warn(e); }
+    // date du dernier PDF
+    try{ Object.keys(localStorage).filter(k=>k.startsWith("done:")&&k.endsWith(":"+c.cc)).forEach(k=>{ const v=localStorage.getItem(k); if(P.data && !lsGet("done:"+P.data.sheet+":"+x.cc)) lsSet("done:"+P.data.sheet+":"+x.cc,v); }); }catch(e){}
+    const m=MC.find(z=>z.cc===c.cc); if(m){ m.linkedCc=x.cc; m.linkedEt=x.et; m.updated_at=new Date().toISOString(); await mcSave(); }
+    P.centres.delete(c.cc);
+    $("mcLink").style.display="none";
+    if(S.progCentre&&S.progCentre.cc===c.cc){ startProg(x); }
+    renderCentres();
+    alert("✓ Centre relié à « "+x.et+" ».");
+  }catch(e){ console.error(e); alert("Liaison impossible : "+(e.message||"erreur")); }
 }
 
 /* ================= Comptage (commun) ================= */
@@ -1367,7 +1475,10 @@ function paintProgHead(){
   $("fdepot").replaceChildren(
     document.createTextNode([(c.ve&&c.ve!=="-"?c.ve:""),c.lo+" ("+c.dp+")",S.rows.length+" ligne"+(S.rows.length>1?"s":"")].filter(Boolean).join(" · ")),
     al&&normText(al.nom)!==normText(c.et)?h("div",{style:"font-size:12px;margin-top:2px"},"Excel : "+c.et):"",
-    h("button",{type:"button",class:"aliasBtn",onclick:openAlias},al?"🔗 Centre des BL : changer":"🔗 Associer à un centre des BL"));
+    h("button",{type:"button",class:"aliasBtn",onclick:openAlias},al?"🔗 Centre des BL : changer":"🔗 Associer à un centre des BL"),
+    c.manual?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"},
+      h("button",{type:"button",class:"aliasBtn",onclick:()=>openMcLink(c)},(excelTwin(c)?"📗 Relier à « "+excelTwin(c).et+" » (trouvé dans l'Excel)":"📗 Relier à une entrée de l'Excel")),
+      h("button",{type:"button",class:"aliasBtn",onclick:()=>openMcDlg(c)},"✎ Infos du centre")):"");
 }
 async function openAlias(){
   $("alias").style.display="flex"; $("aliasQ").value=""; $("aliasList").replaceChildren(h("div",{class:"hint"},"Chargement…"));
@@ -2134,7 +2245,7 @@ async function buildProgPdf(blank){
     slice.forEach((r,j)=>{
       const yb=H-(topY+hdrH+(j+1)*rowH);
       if(r.xtra) np.drawRectangle({x:L,y:yb,width:TW,height:rowH,color:rgb(1,0.93,0.84)});
-      const vals=[c.cc,c.et,c.dp,c.lo,c.ve,c.zo,r.code,r.des,r.lot,r.vs,r.k1,r.k2,String(r.theo),""];
+      const vals=[(/^NOUV-/.test(c.cc)?"":c.cc),c.et,c.dp,c.lo,c.ve,c.zo,r.code,r.des,r.lot,r.vs,r.k1,r.k2,String(r.theo),""];
       vals.forEach((v,i)=>{
         np.drawRectangle({x:xs[i],y:yb,width:xs[i+1]-xs[i],height:rowH,borderColor:border,borderWidth:0.4});
         if(!v) return;
@@ -2302,12 +2413,12 @@ async function generate(blank){
     btns.forEach(b=>b.disabled=false);
   }
 }
-$("gen").addEventListener("click",()=>{ if(S.rows.length) generate(false); });
-$("genBlank").addEventListener("click",()=>{ if(S.rows.length && S.mode==="prog") generate(true); });
+$("gen").addEventListener("click",()=>{ if(S.rows.length || (S.mode==="prog" && (S.extra||[]).length)) generate(false); });
+$("genBlank").addEventListener("click",()=>{ if(S.mode==="prog" && (S.rows.length || (S.extra||[]).length)) generate(true); });
 
 /* ================= Démarrage ================= */
 paintData();
-kvGet("prog").then(d=>{
+mcLoad().then(()=>kvGet("prog")).then(d=>{
   if(d && Array.isArray(d.items) && d.items.length){ try{ setProgData(d); }catch(e){ console.error(e); } }
 });
 // Ouverture directe de la fiche d'inventaire d'un centre (depuis la carte) : depot.html?m=prog&cc=CODE

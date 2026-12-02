@@ -44,8 +44,9 @@
     }
     let from = '';
     try { const me = await L.me(), p = (await L.rows('profils')).find(x => x.email === me); from = (p && p.nom) || (me && !/@local$/.test(me) ? me : ''); } catch (e) {}
-    const prog = await R().invGet('prog');
-    const pkg = { app: 'mp-cardioflow', kind, format: 1, date: new Date().toISOString(), device: R().deviceId(), from, tables: t, inventaire: prog ? { prog } : {}, files };
+    const prog = await R().invGet('prog'), progManual = await R().invGet('progManual');
+    const inv = {}; if (prog) inv.prog = prog; if (Array.isArray(progManual) && progManual.length) inv.progManual = progManual;
+    const pkg = { app: 'mp-cardioflow', kind, format: 1, date: new Date().toISOString(), device: R().deviceId(), from, tables: t, inventaire: inv, files };
     const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     const name = (kind === 'share' ? 'cardioflow-centres-' : 'cardioflow-synchro-') + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
@@ -192,6 +193,13 @@
     if (rp && rp.items) {
       const lp = await R().invGet('prog');
       if (!lp || String(rp.importedAt || '') > String(lp.importedAt || '')) { await R().invPut('prog', rp); sum.excel = true; }
+    }
+    // Centres créés hors Excel (dépôt prog) : la version la plus récente de chacun
+    const rm = data.inventaire && data.inventaire.progManual;
+    if (Array.isArray(rm) && rm.length) {
+      const lm = (await R().invGet('progManual')) || [], by = new Map(lm.map(m => [m.cc, m]));
+      rm.forEach(m => { const cur = by.get(m.cc); if (!cur || String(m.updated_at || '') > String(cur.updated_at || '')) by.set(m.cc, m); });
+      await R().invPut('progManual', [...by.values()]);
     }
     return sum;
   }
