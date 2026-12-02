@@ -836,8 +836,9 @@ dialog>strong{display:block;font-size:15px;font-weight:850;color:var(--blue-mp);
 <div id="xDlg" class="ovl" style="display:none" role="dialog" aria-modal="true" aria-labelledby="xDlgT">
   <div class="ovlBox">
     <h3 id="xDlgT" style="margin:0 0 4px">Produit présent hors listing</h3>
-    <div class="hint" style="margin-bottom:10px">Seule la désignation est obligatoire.</div>
-    <label class="lbl" for="xDes">Désignation</label><input id="xDes" type="text" placeholder="Ex. ALIZEA DR 6200">
+    <div class="hint" style="margin-bottom:10px">Choisissez le produit dans le listing de l'Excel, ou saisissez-le librement s'il n'y est pas. Seule la désignation est obligatoire.</div>
+    <div id="xPickBox"><label class="lbl" for="xPick">Produit du listing</label><select id="xPick"></select></div>
+    <label class="lbl" for="xDes" style="margin-top:8px">Désignation</label><input id="xDes" type="text" placeholder="Ex. ALIZEA DR 6200">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
       <div><label class="lbl" for="xLot">N° de lot / série</label><input id="xLot" type="text" autocapitalize="characters"></div>
       <div><label class="lbl" for="xCode">Code article</label><input id="xCode" type="text" autocapitalize="characters"></div>
@@ -1435,8 +1436,30 @@ function openExtra(i,pre){
   const x=xEdit>=0?S.extra[xEdit]:(pre||{});
   $("xDes").value=x.des||""; $("xLot").value=x.lot||""; $("xCode").value=x.code||""; $("xQty").value=x.qty||1; $("xNote").value=x.note||"";
   $("xOk").textContent=xEdit>=0?"Enregistrer":"Ajouter";
+  fillXPick(x);
   $("xDlg").style.display="flex"; setTimeout(()=>{ (x.des?$("xLot"):$("xDes")).focus(); },50);
 }
+// Produits du listing Excel (mêmes désignations et codes article) proposés pour une ligne hors listing
+function xCatalog(){
+  const m=new Map(), add=(code,des)=>{ code=String(code||"").trim(); des=String(des||"").trim(); if(!des) return; const k=code+"|"+des.toUpperCase(); if(!m.has(k)) m.set(k,{code,des}); };
+  if(S.mode==="prog" && P.data) P.data.items.forEach(a=>add(a[7],a[8]));
+  else (S.rows||[]).forEach(r=>add(r.code||r.ref,r.des));
+  return [...m.values()].sort((a,b)=>a.des.localeCompare(b.des,"fr")||a.code.localeCompare(b.code,"fr"));
+}
+function fillXPick(x){
+  const cat=xCatalog(), sel=$("xPick");
+  $("xPickBox").style.display=cat.length?"":"none";
+  sel.replaceChildren(h("option",{value:""},"✎ Saisie libre (produit absent du listing)"));
+  cat.forEach((c,i)=>sel.append(h("option",{value:String(i)},c.des+(c.code?"  —  "+c.code:""))));
+  const i=cat.findIndex(c=>x && x.des && c.des.toUpperCase()===String(x.des).toUpperCase() && (!x.code||!c.code||c.code.toUpperCase()===String(x.code).toUpperCase()));
+  sel.value=i>=0?String(i):""; sel._cat=cat;
+}
+$("xPick").addEventListener("change",e=>{
+  const c=(e.target._cat||[])[+e.target.value];
+  if(c){ $("xDes").value=c.des; $("xCode").value=c.code; setTimeout(()=>$("xLot").focus(),30); }
+  else { $("xDes").value=""; $("xCode").value=""; $("xDes").focus(); }
+});
+$("xDes").addEventListener("input",()=>{ const c=($("xPick")._cat||[])[+$("xPick").value]; if(c && $("xDes").value.trim().toUpperCase()!==c.des.toUpperCase()) $("xPick").value=""; });
 function addExtra(x){
   const k=snKey(x.lot);
   if(k && (S.extra||[]).some(e=>snKey(e.lot)===k)) return false;   // déjà ajouté
@@ -1473,7 +1496,7 @@ function paintProgHead(){
   $("fname").textContent=al?al.nom:c.et;
   S.hint=al?al.nom:c.et;
   $("fdepot").replaceChildren(
-    document.createTextNode([(c.ve&&c.ve!=="-"?c.ve:""),c.lo+" ("+c.dp+")",S.rows.length+" ligne"+(S.rows.length>1?"s":"")].filter(Boolean).join(" · ")),
+    document.createTextNode([(c.ve&&c.ve!=="-"?c.ve:""),[c.lo,c.dp?"("+c.dp+")":""].filter(Boolean).join(" "),c.manual?"centre créé hors Excel":S.rows.length+" ligne"+(S.rows.length>1?"s":"")].filter(Boolean).join(" · ")),
     al&&normText(al.nom)!==normText(c.et)?h("div",{style:"font-size:12px;margin-top:2px"},"Excel : "+c.et):"",
     h("button",{type:"button",class:"aliasBtn",onclick:openAlias},al?"🔗 Centre des BL : changer":"🔗 Associer à un centre des BL"),
     c.manual?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"},
