@@ -44,8 +44,9 @@
     }
     let from = '';
     try { const me = await L.me(), p = (await L.rows('profils')).find(x => x.email === me); from = (p && p.nom) || (me && !/@local$/.test(me) ? me : ''); } catch (e) {}
-    const prog = await R().invGet('prog'), progManual = await R().invGet('progManual');
+    const prog = await R().invGet('prog'), progManual = await R().invGet('progManual'), progTransfers = await R().invGet('progTransfers');
     const inv = {}; if (prog) inv.prog = prog; if (Array.isArray(progManual) && progManual.length) inv.progManual = progManual;
+    if (Array.isArray(progTransfers) && progTransfers.length) inv.progTransfers = progTransfers;
     const pkg = { app: 'mp-cardioflow', kind, format: 1, date: new Date().toISOString(), device: R().deviceId(), from, tables: t, inventaire: inv, files };
     const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });
     const d = new Date(), pad = n => String(n).padStart(2, '0');
@@ -200,6 +201,14 @@
       const lm = (await R().invGet('progManual')) || [], by = new Map(lm.map(m => [m.cc, m]));
       rm.forEach(m => { const cur = by.get(m.cc); if (!cur || String(m.updated_at || '') > String(cur.updated_at || '')) by.set(m.cc, m); });
       await R().invPut('progManual', [...by.values()]);
+    }
+    // Matériel déplacé d'un dépôt à un autre : réunion des deux listes
+    const rt = data.inventaire && data.inventaire.progTransfers;
+    if (Array.isArray(rt) && rt.length) {
+      const key = t => [t.fromCc, String(t.lot || '').toUpperCase(), t.code || '', t.toCc].join('|');
+      const lt = (await R().invGet('progTransfers')) || [], by = new Map(lt.map(t => [key(t), t]));
+      rt.forEach(t => { if (!by.has(key(t))) by.set(key(t), t); });
+      await R().invPut('progTransfers', [...by.values()]);
     }
     return sum;
   }

@@ -726,6 +726,7 @@ dialog>strong{display:block;font-size:15px;font-weight:850;color:var(--blue-mp);
       <div class="hint" id="xtraHint">Un produit est là alors qu'il n'est pas dans la liste ? Ajoutez-le : il apparaîtra dans le PDF et le mail.</div>
       <div id="xtraList"></div>
       <button type="button" class="secondary" id="xtraAdd" style="width:100%">➕ Ajouter un produit</button>
+      <button type="button" class="secondary hidden" id="xtraMove" style="width:100%;margin-top:8px">📦 Reprendre du matériel d'un autre dépôt</button>
     </div>
 
     <div class="final">
@@ -889,6 +890,18 @@ dialog>strong{display:block;font-size:15px;font-weight:850;color:var(--blue-mp);
   <div style="padding:12px 14px 0"><input type="search" id="mcLinkQ" placeholder="🔎 Rechercher dans l'Excel…"></div>
   <div style="padding:6px 14px 0;font-size:12.5px;color:#64748b">Le centre créé disparaît au profit de l'entrée Excel choisie : son association aux BL, son tampon et l'historique de ses inventaires sont repris.</div>
   <div id="mcLinkList" style="flex:1;overflow:auto;padding:10px 14px calc(env(safe-area-inset-bottom) + 14px)"></div>
+</div>
+<div id="mvDlg" style="display:none;position:fixed;inset:0;z-index:9000;background:var(--bg-body,#f4f6fb);flex-direction:column">
+  <div style="display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;background:#fff;border-bottom:1px solid #e2e8f0">
+    <button type="button" class="secondary" style="min-height:40px;padding:6px 14px" id="mvBack">✕</button>
+    <b style="flex:1;color:#042a72;font-size:16px" id="mvTitle">Reprendre du matériel</b>
+  </div>
+  <div style="padding:12px 14px 0" id="mvSearchBox"><input type="search" id="mvQ" placeholder="🔎 Dépôt d'origine (centre, ville, vendeur…)"></div>
+  <div style="padding:6px 14px 0;font-size:12.5px;color:#64748b" id="mvHelp">Choisissez le dépôt d'où vient le matériel (ex. dépôt d'un collègue), puis cochez les produits déplacés ici.</div>
+  <div id="mvList" style="flex:1;overflow:auto;padding:10px 14px 14px"></div>
+  <div id="mvFoot" style="display:none;padding:10px 14px calc(env(safe-area-inset-bottom) + 12px);background:#fff;border-top:1px solid #e2e8f0">
+    <button type="button" class="primary" id="mvOk" style="width:100%">Déplacer ici</button>
+  </div>
 </div>
 <script src="assets/local-db.js"></script>
 <script src="assets/centres-xl.js"></script>
@@ -1221,8 +1234,74 @@ function startProg(c){
   });
   S.filter="all";
   loadDraft();
+  applyTransfers();
   S.progCentre=c; paintProgHead();
   enterWork();
+}
+
+/* ================= Matériel déplacé d'un dépôt à un autre ================= */
+// Clé « progTransfers » : [{fromCc, fromEt, toCc, toEt, lot, code, des, date}]
+let XF=[];
+async function xfLoad(){ try{ const v=await kvGet("progTransfers"); XF=Array.isArray(v)?v:[]; }catch(e){ XF=[]; } }
+async function xfSave(){ await kvSet("progTransfers",XF); }
+function applyTransfers(){
+  if(S.mode!=="prog"||!S.ctx) return;
+  S.rows.forEach(r=>{
+    const t=XF.find(t=>t.fromCc===S.ctx.cc && snKey(t.lot)===snKey(r.lot) && (!t.code||!r.code||t.code===r.code));
+    r.moved=t||null;
+    if(t){ r.note="Déplacé vers « "+t.toEt+" » le "+fmtShort(t.date); if(r.val===null) r.val=0; }
+  });
+}
+let MV={src:null,sel:new Set()};
+function openMove(){ MV={src:null,sel:new Set()}; $("mvQ").value=""; $("mvDlg").style.display="flex"; drawMove(); }
+$("mvBack").addEventListener("click",()=>{ if(MV.src){ MV.src=null; MV.sel.clear(); drawMove(); } else $("mvDlg").style.display="none"; });
+$("mvQ").addEventListener("input",drawMove);
+function drawMove(){
+  const box=$("mvList"); box.replaceChildren();
+  const here=S.ctx&&S.ctx.cc;
+  if(!MV.src){
+    $("mvTitle").textContent="Dépôt d'origine"; $("mvSearchBox").style.display=""; $("mvHelp").style.display=""; $("mvFoot").style.display="none";
+    const q=normText($("mvQ").value).trim();
+    let l=[...P.centres.values()].filter(c=>c.cc!==here && c.items.length);
+    if(q) l=l.filter(c=>normText(c.et+" "+c.lo+" "+c.ve+" "+c.cc).includes(q));
+    const sc=c=>(/depot|stock|reserve/.test(normText(c.et))?100:0)+(S.ctx&&c.ve===S.ctx.ve?10:0);
+    l=l.sort((a,b)=>sc(b)-sc(a)||a.et.localeCompare(b.et,"fr")).slice(0,80);
+    if(!l.length) box.append(h("div",{class:"hint"},"Aucun centre trouvé."));
+    l.forEach(c=>box.append(h("button",{type:"button",class:"citem",onclick:()=>{ MV.src=c; MV.sel.clear(); drawMove(); }},
+      h("span",{class:"cn"},c.et),h("span",{class:"cm2"},[c.lo,c.dp?"("+c.dp+")":""].filter(Boolean).join(" ")+(c.ve&&c.ve!=="-"?" · "+c.ve:"")+" · "+c.items.length+" ligne"+(c.items.length>1?"s":"")))));
+    return;
+  }
+  const c=MV.src;
+  $("mvTitle").textContent=c.et; $("mvSearchBox").style.display="none"; $("mvHelp").style.display="none"; $("mvFoot").style.display="";
+  box.append(h("div",{class:"hint",style:"margin-bottom:8px"},"Cochez le matériel qui se trouve en réalité dans « "+S.ctx.et+" »."));
+  c.items.forEach((a,i)=>{
+    const lot=a[9], done=XF.find(t=>t.fromCc===c.cc && snKey(t.lot)===snKey(lot) && (!t.code||t.code===a[7]));
+    const here2=done && done.toCc===here;
+    const cb=h("input",{type:"checkbox",style:"width:22px;height:22px;flex:0 0 22px"});
+    cb.checked=MV.sel.has(i)||here2; cb.disabled=!!done;
+    cb.addEventListener("change",()=>{ if(cb.checked) MV.sel.add(i); else MV.sel.delete(i); paintMvOk(); });
+    box.append(h("label",{class:"citem",style:"display:flex;gap:12px;align-items:center;"+(done?"opacity:.55":"")},cb,
+      h("span",{style:"flex:1;min-width:0"},h("span",{class:"cn",style:"display:block"},a[8]),
+        h("span",{class:"cm2",style:"display:block"},[lot?"Lot "+lot:"Sans n° de lot",a[7]?"Réf. "+a[7]:""].filter(Boolean).join(" · ")+(done?(here2?" · déjà déplacé ici":" · déjà déplacé vers « "+done.toEt+" »"):"")))));
+  });
+  paintMvOk();
+}
+function paintMvOk(){ const n=MV.sel.size; $("mvOk").textContent=n?"Déplacer "+n+" produit"+(n>1?"s":"")+" ici":"Cochez au moins un produit"; $("mvOk").disabled=!n; }
+$("mvOk").addEventListener("click",async()=>{
+  const c=MV.src; if(!c||!MV.sel.size) return;
+  const date=todayISO();
+  for(const i of MV.sel){
+    const a=c.items[i];
+    XF.push({fromCc:c.cc,fromEt:c.et,toCc:S.ctx.cc,toEt:S.ctx.et,lot:a[9],code:a[7],des:a[8],date,updated_at:new Date().toISOString()});
+    S.extra.push({des:a[8],code:String(a[7]||"").toUpperCase(),lot:String(a[9]||"").toUpperCase(),qty:a[13]||1,note:"Repris de « "+c.et+" »",from:{cc:c.cc,et:c.et}});
+  }
+  await xfSave(); saveExtra(); renderExtra(); $("mvDlg").style.display="none";
+  const s=$("status"); s.textContent="✓ "+MV.sel.size+" produit"+(MV.sel.size>1?"s":"")+" repris de « "+c.et+" ». Ils y apparaîtront comme déplacés lors de son prochain inventaire."; s.className="status ok";
+});
+async function undoTransfer(x){
+  if(!x||!x.from||!S.ctx) return;
+  XF=XF.filter(t=>!(t.fromCc===x.from.cc && t.toCc===S.ctx.cc && snKey(t.lot)===snKey(x.lot)));
+  await xfSave();
 }
 
 /* ================= Centres créés hors Excel ================= */
@@ -1428,7 +1507,7 @@ function renderExtra(){
     h("div",{class:"xi"},h("div",{class:"xd"},x.des+(x.qty>1?"  ×"+x.qty:"")),
       h("div",{class:"xm"},[x.lot?"Lot "+x.lot:"",x.code?"Réf. "+x.code:"",x.note||""].filter(Boolean).join(" · ")||"Sans n° de lot")),
     h("button",{type:"button",class:"secondary",onclick:()=>openExtra(i)},"✎"),
-    h("button",{type:"button",class:"secondary","aria-label":"Retirer",onclick:()=>{ S.extra.splice(i,1); saveExtra(); renderExtra(); }},"✕"))));
+    h("button",{type:"button",class:"secondary","aria-label":"Retirer",onclick:()=>{ const rm=S.extra.splice(i,1)[0]; if(rm&&rm.from) undoTransfer(rm); saveExtra(); renderExtra(); }},"✕"))));
 }
 let xEdit=-1;
 function openExtra(i,pre){
@@ -1466,13 +1545,14 @@ function addExtra(x){
   S.extra.push(x); saveExtra(); renderExtra(); return true;
 }
 $("xtraAdd").addEventListener("click",()=>openExtra());
+$("xtraMove").addEventListener("click",openMove);
 $("xCancel").addEventListener("click",()=>{ $("xDlg").style.display="none"; });
 $("xOk").addEventListener("click",()=>{
   const des=$("xDes").value.trim(); if(!des){ $("xDes").focus(); return; }
   const x={des,lot:$("xLot").value.trim().toUpperCase(),code:$("xCode").value.trim().toUpperCase(),qty:Math.max(1,parseInt($("xQty").value,10)||1),note:$("xNote").value.trim()};
   const k=snKey(x.lot);
   if(k){ const r=S.rows.find(r=>snKey(r.lot)===k); if(r && !confirm("Ce n° de lot est déjà dans la liste (« "+r.des+" »). L'ajouter quand même hors listing ?")) return; }
-  if(xEdit>=0) S.extra[xEdit]=x; else S.extra.push(x);
+  if(xEdit>=0){ if(S.extra[xEdit]&&S.extra[xEdit].from) x.from=S.extra[xEdit].from; S.extra[xEdit]=x; } else S.extra.push(x);
   saveExtra(); renderExtra(); $("xDlg").style.display="none";
 });
 // Désignation proposée pour un matériel scanné absent de la liste
@@ -1485,6 +1565,7 @@ function renderAll(){
   S.rows.forEach(r=>frag.append(buildRow(r)));
   list.append(frag);
   loadExtra(); renderExtra();
+  $("xtraMove").classList.toggle("hidden",!(S.mode==="prog"&&P.data));
   refresh(); applyFilter();
 }
 
@@ -2441,7 +2522,7 @@ $("genBlank").addEventListener("click",()=>{ if(S.mode==="prog" && (S.rows.lengt
 
 /* ================= Démarrage ================= */
 paintData();
-mcLoad().then(()=>kvGet("prog")).then(d=>{
+mcLoad().then(xfLoad).then(()=>kvGet("prog")).then(d=>{
   if(d && Array.isArray(d.items) && d.items.length){ try{ setProgData(d); }catch(e){ console.error(e); } }
 });
 // Ouverture directe de la fiche d'inventaire d'un centre (depuis la carte) : depot.html?m=prog&cc=CODE
