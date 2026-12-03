@@ -701,6 +701,7 @@ dialog>strong{display:block;font-size:15px;font-weight:850;color:var(--blue-mp);
       <div class="name" id="fname"></div>
       <div class="depot" id="fdepot"></div>
     </div>
+    <div id="pdBanner" class="hidden" style="background:#ecfdf5;border:1.5px solid #34d399;border-radius:14px;padding:10px 12px;margin:0 0 10px;font-size:13.5px;color:#065f46"></div>
 
     <button id="zapBtn" type="button" style="width:100%;margin:0 0 10px;padding:15px;border:none;border-radius:16px;background:linear-gradient(135deg,#042a72,#4870ff);color:#fff;font-size:15.5px;font-weight:850;box-shadow:0 6px 16px rgba(4,42,114,.22)">🔫 Scanner les boîtes (zapette)</button>
     <div class="toolbar">
@@ -1211,8 +1212,8 @@ function renderCentres(){
     if(c.manual){ badges.append(h("span",{class:"badge exp"},"Créé hors Excel")); const m=excelTwin(c); if(m) badges.append(h("span",{class:"badge todo"},"Trouvé dans l'Excel : à relier")); }
     if(c.st==="A FAIRE") badges.append(h("span",{class:"badge todo"},"À faire"));
     else if(c.st==="FAIT") badges.append(h("span",{class:"badge fait"},"Fait (Excel)"));
-    const done=lsGet("done:"+P.data.sheet+":"+c.cc);
-    if(done) badges.append(h("span",{class:"badge exp"},"PDF généré le "+done));
+    const pd=PD[c.cc], done=pd?fmtShort(pd.date):(lsGet("done:"+c.cc)||lsGet("done:"+P.data.sheet+":"+c.cc));
+    if(done) badges.append(h("span",{class:"badge exp"},"Dépôt généré le "+done));
     const who=(!P.vendor && c.ve && c.ve!=="-") ? " · "+c.ve : "";
     const al=aliasOf(c.cc);
     box.append(h("button",{class:"citem",type:"button",onclick:()=>startProg(c)},
@@ -1233,10 +1234,60 @@ function startProg(c){
     return {id:i, code:a[7], des:a[8], lot:a[9], theo:a[13], vs:a[10], k1:a[11], k2:a[12], meta, val:null, note:""};
   });
   S.filter="all";
+  const hadDraft=!!lsGet(draftKey());
   loadDraft();
+  S.pdRestored=false;
+  if(!hadDraft && PD[c.cc]) S.pdRestored=pdApply(PD[c.cc]);
   applyTransfers();
   S.progCentre=c; paintProgHead();
   enterWork();
+}
+
+/* ================= Dépôts générés : conservés quelle que soit la version de l'Excel ================= */
+// Clé « progDone » : { code client : {date, sheet, file, rows:[{k,val,note}], extra:[…]} }
+let PD={};
+async function pdLoad(){ try{ const v=await kvGet("progDone"); PD=(v&&typeof v==="object")?v:{}; }catch(e){ PD={}; } }
+const pdRowKey=(r,seen)=>{ const l=snKey(r.lot); if(l) return "L"+l; const b="D"+snKey(r.code)+"|"+snKey(r.des); seen[b]=(seen[b]||0)+1; return b+"#"+seen[b]; };
+async function pdKeep(file){
+  if(S.mode!=="prog"||!S.ctx) return;
+  const seen={};
+  PD[S.ctx.cc]={date:todayISO(),sheet:S.ctx.sheet,file,et:S.ctx.et,rows:S.rows.filter(r=>!r.moved).map(r=>({k:pdRowKey(r,seen),val:r.val,note:r.note||""})),extra:JSON.parse(JSON.stringify(S.extra||[])),updated_at:new Date().toISOString()};
+  try{ await kvSet("progDone",PD); }catch(e){ console.warn(e); }
+}
+function pdApply(snap){
+  if(!snap||!Array.isArray(snap.rows)) return false;
+  const m=new Map(snap.rows.map(x=>[x.k,x])), seen={}; let n=0;
+  S.rows.forEach(r=>{ const x=m.get(pdRowKey(r,seen)); if(x){ r.val=(typeof x.val==="number")?x.val:null; r.note=x.note||""; n++; } });
+  if((!S.extra||!S.extra.length) && Array.isArray(snap.extra) && snap.extra.length){ S.extra=JSON.parse(JSON.stringify(snap.extra)); try{ saveExtra(); }catch(e){} S.pdExtra=true; }
+  if(n) saveDraft();
+  return n>0 || !!S.pdExtra;
+}
+function paintPdBanner(){
+  const b=$("pdBanner"), snap=S.mode==="prog"&&S.ctx?PD[S.ctx.cc]:null;
+  if(!snap){ b.classList.add("hidden"); return; }
+  const other=snap.sheet&&snap.sheet!==S.ctx.sheet;
+  b.replaceChildren(
+    h("div",{style:"font-weight:800;margin-bottom:6px"},"✓ Dépôt généré le "+fmtShort(snap.date)+(other?" (Excel « "+snap.sheet+" »)":"")),
+    S.pdRestored?h("div",{style:"margin-bottom:8px"},"Les valeurs de ce dépôt ont été reprises (n° de lot par n° de lot) malgré le changement d'Excel."):null,
+    h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
+      h("button",{type:"button",class:"secondary",style:"min-height:38px;padding:6px 12px",onclick:pdOpen},"📄 Ouvrir le PDF"),
+      h("button",{type:"button",class:"secondary",style:"min-height:38px;padding:6px 12px",onclick:()=>{ pdApply(snap); S.pdRestored=true; applyTransfers(); renderAll(); paintPdBanner(); }},"↺ Reprendre ses valeurs"),
+      h("button",{type:"button",class:"secondary",style:"min-height:38px;padding:6px 12px",onclick:pdReset},"Nouvel inventaire (vide)")));
+  b.classList.remove("hidden");
+}
+async function pdOpen(){
+  try{
+    const all=window.CXL?await CXL.listInv():[];
+    const r=all.find(r=>r.type==="prog" && r.code_client===S.ctx.cc && r.pdf_ref);
+    const blob=r?await CXL.invBlob(r):null;
+    if(!blob){ alert("Le PDF de ce dépôt n'est plus sur ce téléphone. Il reste visible dans Gestion de mes centres s'il y a été gardé."); return; }
+    window.open(URL.createObjectURL(blob),"_blank");
+  }catch(e){ alert("Ouverture impossible : "+(e.message||e)); }
+}
+function pdReset(){
+  if(!confirm("Repartir d'un inventaire vide pour ce centre ?\n\nLe dépôt déjà généré reste conservé (PDF et valeurs).")) return;
+  S.rows.forEach(r=>{ r.val=null; r.note=""; }); S.extra=[]; saveExtra(); saveDraft(); S.pdRestored=false;
+  applyTransfers(); renderAll(); paintPdBanner();
 }
 
 /* ================= Matériel déplacé d'un dépôt à un autre ================= */
@@ -1373,6 +1424,7 @@ async function linkManual(c,x){
     try{ const inv=await LocalDB.rows("inventaires"); for(const r of inv.filter(r=>r.code_client===c.cc)) await LocalDB.raw.rowPut("inventaires",Object.assign({},r,{code_client:x.cc,excel:P.data?P.data.sheet:r.excel})); }catch(e){ console.warn(e); }
     // date du dernier PDF
     try{ Object.keys(localStorage).filter(k=>k.startsWith("done:")&&k.endsWith(":"+c.cc)).forEach(k=>{ const v=localStorage.getItem(k); if(P.data && !lsGet("done:"+P.data.sheet+":"+x.cc)) lsSet("done:"+P.data.sheet+":"+x.cc,v); }); }catch(e){}
+    if(PD[c.cc] && !PD[x.cc]){ PD[x.cc]=PD[c.cc]; delete PD[c.cc]; try{ await kvSet("progDone",PD); }catch(e){} }
     const m=MC.find(z=>z.cc===c.cc); if(m){ m.linkedCc=x.cc; m.linkedEt=x.et; m.updated_at=new Date().toISOString(); await mcSave(); }
     P.centres.delete(c.cc);
     $("mcLink").style.display="none";
@@ -1609,6 +1661,7 @@ async function setAlias(r){
   }catch(e){ console.error(e); alert("Association impossible."); }
 }
 function enterWork(){
+  paintPdBanner();
   SC.seen.clear(); $("scanRes").classList.add("hidden");
   $("status").textContent=""; $("status").className="status";
   $("genBlank").classList.toggle("hidden",S.mode!=="prog");
@@ -2504,7 +2557,7 @@ async function generate(blank){
     }else{
       bytes=await buildProgPdf(blank);
       filename="INVENTAIRE_PROG_"+slug(S.ctx.et)+(blank?"_vierge":"_complete")+".pdf";
-      if(!blank){ lsSet("done:"+S.ctx.sheet+":"+S.ctx.cc, fmtShort(todayISO())); }
+      if(!blank){ lsSet("done:"+S.ctx.sheet+":"+S.ctx.cc, fmtShort(todayISO())); lsSet("done:"+S.ctx.cc, fmtShort(todayISO())); await pdKeep(filename); }
     }
     showResult(bytes,filename);
     const missing=blank?0:S.rows.filter(r=>r.val===null).length;
@@ -2522,7 +2575,7 @@ $("genBlank").addEventListener("click",()=>{ if(S.mode==="prog" && (S.rows.lengt
 
 /* ================= Démarrage ================= */
 paintData();
-mcLoad().then(xfLoad).then(()=>kvGet("prog")).then(d=>{
+mcLoad().then(xfLoad).then(pdLoad).then(()=>kvGet("prog")).then(d=>{
   if(d && Array.isArray(d.items) && d.items.length){ try{ setProgData(d); }catch(e){ console.error(e); } }
 });
 // Ouverture directe de la fiche d'inventaire d'un centre (depuis la carte) : depot.html?m=prog&cc=CODE
