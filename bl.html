@@ -2407,16 +2407,18 @@
         }
     }
 
-    async function triggerDoctorStamp(id, mode) {
+    function triggerDoctorStamp(id, mode) {
         if (!currentCenterDetail) return;
-        try {
-            const { data } = await _supabase.from('medecins').select('id, nom, tampon_url, tampon_src').eq('id', id).single();
-            currentStampDoctor = { id: id, nom: data ? data.nom : '', old: data ? data.tampon_url : null, oldSrc: data ? data.tampon_src : null };
-        } catch (e) { currentStampDoctor = { id: id, nom: '', old: null }; }
+        // Sur iPhone, le sélecteur de photo doit s'ouvrir tout de suite au toucher (aucune attente avant inp.click()),
+        // sinon Safari l'ignore : les infos du médecin sont lues pendant que la photo est choisie.
+        currentStampDoctor = { id: id, nom: '', old: null, oldSrc: null };
         cropPurpose = 'tampon';
         document.getElementById('ocr-status').innerText = "Cadrez le tampon.";
         const inp = document.getElementById(mode === 'import' ? 'label-gallery-input' : 'label-camera-input');
         inp.value = ''; inp.click();
+        _supabase.from('medecins').select('id, nom, tampon_url, tampon_src').eq('id', id).single().then(({ data }) => {
+            if (data && currentStampDoctor && currentStampDoctor.id === id) Object.assign(currentStampDoctor, { nom: data.nom || '', old: data.tampon_url || null, oldSrc: data.tampon_src || null });
+        }).catch(() => {});
     }
 
     async function removeDoctorStamp(id) {
