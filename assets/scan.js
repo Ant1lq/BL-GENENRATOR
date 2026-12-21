@@ -171,13 +171,100 @@
   }
 
   /* ------------------------------ Étiquette recréée ------------------------------ */
+
+  /* ---------- Data Matrix ECC200 (GS1) : recrée le code-barres de l'étiquette ---------- */
+  // Tailles carrées jusqu'à 48×48 (un seul bloc de correction) : [taille, données, correction, régions par côté]
+  var DM_SIZES = [[10, 3, 5, 1], [12, 5, 7, 1], [14, 8, 10, 1], [16, 12, 12, 1], [18, 18, 14, 1], [20, 22, 18, 1], [22, 30, 20, 1], [24, 36, 24, 1], [26, 44, 28, 1],
+    [32, 62, 36, 2], [36, 86, 42, 2], [40, 114, 48, 2], [44, 144, 56, 2], [48, 174, 68, 2]];
+  var GF_EXP = [], GF_LOG = [];
+  (function () { var v = 1; for (var i = 0; i < 255; i++) { GF_EXP[i] = v; GF_LOG[v] = i; v <<= 1; if (v & 256) v ^= 301; } })();
+  function gfMul(a, b) { return (a && b) ? GF_EXP[(GF_LOG[a] + GF_LOG[b]) % 255] : 0; }
+  function rsEcc(data, n) {
+    var g = [1];                                    // générateur : (x - α^1)…(x - α^n)
+    for (var i = 1; i <= n; i++) { var ng = new Array(g.length + 1).fill(0); for (var j = 0; j < g.length; j++) { ng[j] ^= g[j]; ng[j + 1] ^= gfMul(g[j], GF_EXP[i]); } g = ng; }
+    var ecc = new Array(n).fill(0);
+    data.forEach(function (d) { var f = d ^ ecc[0]; ecc.shift(); ecc.push(0); for (var k = 0; k < n; k++) ecc[k] ^= gfMul(g[k + 1], f); });
+    return ecc;
+  }
+  // Encodage ASCII : FNC1 en tête (GS1), chiffres par paires, séparateur GS entre champs variables
+  function dmCodewords(gs1) {
+    var cw = [232], i = 0;
+    while (i < gs1.length) {
+      var c = gs1.charCodeAt(i), d = gs1.charCodeAt(i + 1);
+      if (c >= 48 && c <= 57 && d >= 48 && d <= 57) { cw.push(130 + (c - 48) * 10 + (d - 48)); i += 2; }
+      else { cw.push(c + 1); i++; }
+    }
+    return cw;
+  }
+  function dmMatrix(gs1) {
+    var cw = dmCodewords(gs1), sz = null;
+    for (var s = 0; s < DM_SIZES.length; s++) if (DM_SIZES[s][1] >= cw.length) { sz = DM_SIZES[s]; break; }
+    if (!sz) return null;
+    var size = sz[0], nd = sz[1], ne = sz[2], reg = sz[3];
+    if (cw.length < nd) { cw.push(129); while (cw.length < nd) { var r = ((149 * (cw.length + 1)) % 253) + 1, v = 129 + r; cw.push(v > 254 ? v - 254 : v); } }
+    cw = cw.concat(rsEcc(cw, ne));
+    var R = size / reg - 2, nrow = R * reg, ncol = nrow, M = new Array(nrow * ncol).fill(-1);
+    function mod(r, c, pos, bit) {
+      if (r < 0) { r += nrow; c += 4 - ((nrow + 4) % 8); }
+      if (c < 0) { c += ncol; r += 4 - ((ncol + 4) % 8); }
+      M[r * ncol + c] = (cw[pos] >> (8 - bit)) & 1;
+    }
+    function utah(r, c, p) { mod(r - 2, c - 2, p, 1); mod(r - 2, c - 1, p, 2); mod(r - 1, c - 2, p, 3); mod(r - 1, c - 1, p, 4); mod(r - 1, c, p, 5); mod(r, c - 2, p, 6); mod(r, c - 1, p, 7); mod(r, c, p, 8); }
+    function c1(p) { mod(nrow - 1, 0, p, 1); mod(nrow - 1, 1, p, 2); mod(nrow - 1, 2, p, 3); mod(0, ncol - 2, p, 4); mod(0, ncol - 1, p, 5); mod(1, ncol - 1, p, 6); mod(2, ncol - 1, p, 7); mod(3, ncol - 1, p, 8); }
+    function c2(p) { mod(nrow - 3, 0, p, 1); mod(nrow - 2, 0, p, 2); mod(nrow - 1, 0, p, 3); mod(0, ncol - 4, p, 4); mod(0, ncol - 3, p, 5); mod(0, ncol - 2, p, 6); mod(0, ncol - 1, p, 7); mod(1, ncol - 1, p, 8); }
+    function c3(p) { mod(nrow - 3, 0, p, 1); mod(nrow - 2, 0, p, 2); mod(nrow - 1, 0, p, 3); mod(0, ncol - 2, p, 4); mod(0, ncol - 1, p, 5); mod(1, ncol - 1, p, 6); mod(2, ncol - 1, p, 7); mod(3, ncol - 1, p, 8); }
+    function c4(p) { mod(nrow - 1, 0, p, 1); mod(nrow - 1, ncol - 1, p, 2); mod(0, ncol - 3, p, 3); mod(0, ncol - 2, p, 4); mod(0, ncol - 1, p, 5); mod(1, ncol - 3, p, 6); mod(1, ncol - 2, p, 7); mod(1, ncol - 1, p, 8); }
+    var pos = 0, rr = 4, cc = 0;
+    do {
+      if (rr === nrow && cc === 0) c1(pos++);
+      if (rr === nrow - 2 && cc === 0 && ncol % 4) c2(pos++);
+      if (rr === nrow - 2 && cc === 0 && ncol % 8 === 4) c3(pos++);
+      if (rr === nrow + 4 && cc === 2 && !(ncol % 8)) c4(pos++);
+      do { if (rr < nrow && cc >= 0 && M[rr * ncol + cc] < 0) utah(rr, cc, pos++); rr -= 2; cc += 2; } while (rr >= 0 && cc < ncol);
+      rr += 1; cc += 3;
+      do { if (rr >= 0 && cc < ncol && M[rr * ncol + cc] < 0) utah(rr, cc, pos++); rr += 2; cc -= 2; } while (rr < nrow && cc >= 0);
+      rr += 3; cc += 1;
+    } while (rr < nrow || cc < ncol);
+    if (M[nrow * ncol - 1] < 0) { M[nrow * ncol - 1] = 1; M[(nrow - 1) * ncol - 2] = 1; M[(nrow - 1) * ncol - 1] = 0; M[(nrow - 2) * ncol + ncol - 1] = 0; }
+    for (var q = 0; q < M.length; q++) if (M[q] < 0) M[q] = 0;
+    // symbole complet avec les motifs de repérage de chaque région
+    var S = [];
+    for (var y = 0; y < size; y++) { S.push(new Array(size).fill(0)); }
+    var B = R + 2;
+    for (var y2 = 0; y2 < size; y2++) for (var x2 = 0; x2 < size; x2++) {
+      var ly = y2 % B, lx = x2 % B;
+      if (lx === 0 || ly === B - 1) S[y2][x2] = 1;
+      else if (ly === 0) S[y2][x2] = (lx % 2 === 0) ? 1 : 0;
+      else if (lx === B - 1) S[y2][x2] = (ly % 2 === 1) ? 1 : 0;
+      else { var dr = Math.floor(y2 / B) * R + ly - 1, dc = Math.floor(x2 / B) * R + lx - 1; S[y2][x2] = M[dr * ncol + dc]; }
+    }
+    return S;
+  }
+  // Chaîne GS1 brute : (01)(11)(17) à longueur fixe, puis le n° de série (21) en dernier
+  function gs1Raw(r) {
+    if (!r.gtin || !/^\d{14}$/.test(String(r.gtin))) return '';
+    var y = function (iso) { return iso ? iso.slice(2, 4) + iso.slice(5, 7) + iso.slice(8, 10) : ''; };
+    return '01' + r.gtin + (r.mfg ? '11' + y(r.mfg) : '') + (r.exp ? '17' + y(r.exp) : '') + (r.sn ? '21' + String(r.sn).toUpperCase() : '');
+  }
+  function drawDataMatrix(ctx, gs1, x0, y0, px) {
+    var S = dmMatrix(gs1); if (!S) return 0;
+    var mod = Math.max(2, Math.floor(px / (S.length + 2)));
+    ctx.fillStyle = '#fff'; ctx.fillRect(x0, y0, mod * (S.length + 2), mod * (S.length + 2));
+    ctx.fillStyle = '#000';
+    for (var y = 0; y < S.length; y++) for (var x = 0; x < S.length; x++) if (S[y][x]) ctx.fillRect(x0 + (x + 1) * mod, y0 + (y + 1) * mod, mod, mod);
+    return mod * (S.length + 2);
+  }
+
   function frDate(iso) { return iso ? iso.split('-').reverse().join('/') : ''; }
   function fit(ctx, text, maxW, size, weight, family) {
     var s = size; do { ctx.font = weight + ' ' + s + 'px ' + family; s -= 2; } while (ctx.measureText(text).width > maxW && s > 14);
   }
   /** Dessine une étiquette nette à partir des informations lues. info : { model, ref, sn, exp, mfg, gtin } */
   function drawLabel(info) {
-    var W = 1200, H = 430, F = '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    info = Object.assign({}, info);
+    if (!info.gtin && info.model && typeof window.gtinForModel === 'function') info.gtin = window.gtinForModel(info.model) || '';
+    var raw = gs1Raw(info), DMW = raw ? 330 : 0;
+    var CW = 1200, W = CW + DMW, H = 430, F = '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif';
     var c = document.createElement('canvas'); c.width = W; c.height = H;
     var x = c.getContext('2d');
     x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
@@ -189,17 +276,18 @@
     var field = function (label, value, bx, by) {
       x.font = '800 30px ' + F; var lw = x.measureText(label).width + 26;
       x.lineWidth = 3; x.strokeRect(bx, by - 38, lw, 50); x.fillText(label, bx + 13, by);
-      fit(x, value || '—', W - 60 - (bx + lw + 18), 42, '600', F); x.fillText(value || '—', bx + lw + 18, by + 2);
+      fit(x, value || '—', CW - 60 - (bx + lw + 18), 42, '600', F); x.fillText(value || '—', bx + lw + 18, by + 2);
     };
     field('REF', info.ref, 52, 290);
     field('SN', info.sn, 610, 110);
     field('EXP', frDate(info.exp), 610, 200);
     if (info.mfg) field('FAB', frDate(info.mfg), 610, 290);
     var udi = gs1Text(info);
-    x.font = '500 24px ' + F; if (udi) x.fillText(udi, 52, 356);
+    if (udi) { fit(x, udi, CW - 80, 24, '500', F); x.fillText(udi, 52, 356); }
     x.font = 'italic 500 22px ' + F; x.fillStyle = '#444'; x.fillText('Étiquette recréée d’après les codes-barres de la boîte', 52, 394);
+    if (raw) { var side = drawDataMatrix(x, raw, CW, 60, 290); if (!side) { x.fillStyle = '#fff'; x.fillRect(CW, 40, DMW - 30, 350); } }
     return c;
   }
 
-  window.LabelScan = { loadZXing: loadZXing, parseGS1: parseGS1, gs1Text: gs1Text, decodeCanvas: decodeCanvas, fileToCanvas: fileToCanvas, drawLabel: drawLabel };
+  window.LabelScan = { loadZXing: loadZXing, parseGS1: parseGS1, gs1Text: gs1Text, decodeCanvas: decodeCanvas, fileToCanvas: fileToCanvas, drawLabel: drawLabel, dmMatrix: dmMatrix, gs1Raw: gs1Raw };
 })();

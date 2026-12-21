@@ -364,6 +364,11 @@
             justify-content: center;
             align-items: flex-end; 
         }
+        #stock-modal { align-items: flex-end !important; }
+        #stock-modal .ios-modal-content { height: auto !important; max-height: 90vh; border-radius: 20px 20px 0 0; padding-bottom: calc(env(safe-area-inset-bottom) + 18px); }
+        .stock-choice { text-align:left; border:1.5px solid #c7d4f5; background:#f6f8ff; color:var(--blue-mp); border-radius:14px; padding:15px 14px; font-size:15px; font-weight:800; cursor:pointer; }
+        .stock-choice.last { border-color:var(--blue-mp); box-shadow:0 0 0 2px rgba(4,42,114,.15); }
+        .stock-choice small { display:block; font-weight:600; font-size:12px; color:var(--text-muted); margin-top:3px; }
         .ios-modal-content {
             background: white;
             width: 100%;
@@ -1034,6 +1039,21 @@
     </div>
 </div>
 
+<div id="stock-modal" class="ios-modal" role="dialog" aria-modal="true" aria-labelledby="stock-modal-title">
+    <div class="ios-modal-content">
+        <h3 id="stock-modal-title" style="margin:0 0 4px; color:var(--blue-mp); font-size:17px;">D'où vient ce matériel ?</h3>
+        <div id="stock-modal-sub" style="font-size:13px; color:var(--text-muted); margin-bottom:14px;"></div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+            <button type="button" class="stock-choice" data-kind="centre" id="stock-c-centre"></button>
+            <button type="button" class="stock-choice" data-kind="ing" id="stock-c-ing"></button>
+            <button type="button" class="stock-choice" data-kind="autre" id="stock-c-autre">✎ Autre provenance…</button>
+            <div id="stock-autre-box" style="display:none; gap:8px;">
+                <input type="text" id="stock-autre-in" placeholder="Ex. Stock de Johann, prêt du CHU…" style="flex:1;">
+                <button type="button" class="btn-primary-ios" id="stock-autre-ok" style="width:auto; padding:0 18px;">OK</button>
+            </div>
+        </div>
+    </div>
+</div>
 <div id="manual-modal" class="ios-modal">
     <div class="ios-modal-content">
         <h3 id="manual-modal-title" style="margin-top:0; color:var(--blue-mp); font-size:17px; font-weight:bold; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">Ajustement Matériel</h3>
@@ -3041,6 +3061,12 @@ function removeBg(src,sens){
         const m = getLearnedGtins()[g] || GTIN_MODELS_BUILTIN[g] || null;
         return (m && (listDefis.includes(m) || listPaces.includes(m) || listSondes.includes(m))) ? m : null;
     }
+    // Référence GS1 d'un modèle (pour recréer le code-barres d'une étiquette lue sans Data Matrix)
+    window.gtinForModel = function (model) {
+        if (!model) return '';
+        const t = Object.assign({}, GTIN_MODELS_BUILTIN, getLearnedGtins());
+        return Object.keys(t).find(g => t[g] === model) || '';
+    };
     function learnGtinModel(gtin, model) {
         if (!gtin || !model) return;
         try { const t = getLearnedGtins(); t[String(gtin).padStart(14, '0')] = model; localStorage.setItem('gtinModels', JSON.stringify(t)); } catch (e) {}
@@ -3503,6 +3529,35 @@ function removeBg(src,sens){
         btn.disabled = !n; btn.style.opacity = n ? '1' : '.5';
         btn.innerText = n > 1 ? `AJOUTER LES ${n} ÉLÉMENTS AU BL` : (n === 1 ? "AJOUTER AU BL" : "AUCUN ÉLÉMENT SÉLECTIONNÉ");
     }
+    // Demande la provenance du matériel scanné (centre / ingénieur / autre), pour ne pas l'oublier
+    function askStock(n) {
+        return new Promise(resolve => {
+            const centreName = document.getElementById('inC').value || "centre";
+            const ingName = (document.getElementById('inIng').value || "").toUpperCase();
+            const choices = { centre: `Stock du ${centreName}`, ing: `Stock MICROPORT CF ${ingName}`.trim() };
+            const m = document.getElementById('stock-modal'), last = localStorage.getItem('lastStockKind') || 'centre';
+            document.getElementById('stock-modal-sub').textContent = n > 1 ? `${n} matériels scannés : la provenance s'applique à tous (modifiable ensuite pour chacun).` : 'Matériel scanné : choisissez sa provenance.';
+            document.getElementById('stock-c-centre').innerHTML = `🏥 ${choices.centre}<small>Renouvellement pour le stock du centre</small>`;
+            document.getElementById('stock-c-ing').innerHTML = `👤 ${choices.ing}<small>Renouvellement pour le stock de l'ingénieur</small>`;
+            m.querySelectorAll('.stock-choice').forEach(b => b.classList.toggle('last', b.dataset.kind === last));
+            const box = document.getElementById('stock-autre-box'), inp = document.getElementById('stock-autre-in');
+            box.style.display = 'none'; inp.value = localStorage.getItem('lastStockAutre') || '';
+            const done = r => { m.style.display = 'none'; m.querySelectorAll('.stock-choice').forEach(b => b.onclick = null); document.getElementById('stock-autre-ok').onclick = null; inp.onkeydown = null; resolve(r); };
+            document.getElementById('stock-c-centre').onclick = () => { localStorage.setItem('lastStockKind', 'centre'); done({ stock: choices.centre, reno: 'centre' }); };
+            document.getElementById('stock-c-ing').onclick = () => { localStorage.setItem('lastStockKind', 'ing'); done({ stock: choices.ing, reno: 'ing' }); };
+            document.getElementById('stock-c-autre').onclick = () => { box.style.display = 'flex'; setTimeout(() => inp.focus(), 30); };
+            const okAutre = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } localStorage.setItem('lastStockKind', 'autre'); localStorage.setItem('lastStockAutre', v); done({ stock: v, reno: 'autre', renoAutre: v }); };
+            document.getElementById('stock-autre-ok').onclick = okAutre;
+            inp.onkeydown = e => { if (e.key === 'Enter') okAutre(); };
+            m.style.display = 'flex';
+        });
+    }
+    async function applyStockTo(indices) {
+        if (!indices.length) return;
+        const r = await askStock(indices.length);
+        indices.forEach(i => { const it = basketItems[i]; if (!it) return; it.stock = r.stock; it.reno = r.reno; if (r.renoAutre) it.renoTexte = r.renoAutre; });
+        renderBasket();
+    }
     function fastAddSelected() {
         const picked = fastItems.filter(i => i.checked); if (!picked.length) return;
         const stock = `Stock du ${document.getElementById('inC').value || "centre"}`;
@@ -3518,7 +3573,8 @@ function removeBg(src,sens){
         if (cropper) { cropper.destroy(); cropper = null; }
         labelAnalysisToken++; labelAnalysis = null; labelAnalysisPromise = null; pendingAutoCrop = null;
         renderBasket();
-        if (firstIncomplete > -1) openManualAddModal(firstIncomplete);
+        const added = picked.map((_, k) => basketItems.length - picked.length + k);
+        applyStockTo(added).then(() => { if (firstIncomplete > -1) openManualAddModal(firstIncomplete); });
     }
     function hideFastPanel() {
         fastItems = [];
@@ -3814,7 +3870,8 @@ function removeBg(src,sens){
             gtin: bc ? bc.gtin : undefined, bcSn: (bc && bc.sn) ? bc.sn : undefined
         });
         renderBasket();
-        if (!matchedModel || !sn || !exp) openManualAddModal(basketItems.length - 1);
+        const idx = basketItems.length - 1;
+        applyStockTo([idx]).then(() => { if (!matchedModel || !sn || !exp) openManualAddModal(idx); });
     }
 
     function parseSondeText(text, snapshot, bc) {
@@ -3831,7 +3888,8 @@ function removeBg(src,sens){
             gtin: bc ? bc.gtin : undefined, bcSn: (bc && bc.sn) ? bc.sn : undefined
         });
         renderBasket();
-        if (!matchedModel || !sn || !exp) openManualAddModal(basketItems.length - 1);
+        const idx = basketItems.length - 1;
+        applyStockTo([idx]).then(() => { if (!matchedModel || !sn || !exp) openManualAddModal(idx); });
     }
 
     function renderBasket() {
