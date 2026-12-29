@@ -255,16 +255,57 @@
     return mod * (S.length + 2);
   }
 
+
+  /* ---------- GS1-128 (code UDI linéaire) ---------- */
+  var C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
+  // Codes : 100 = passe en B, 99 = passe en C, 102 = FNC1, 104/105 = départ B/C, 106 = arrêt
+  function c128Codes(gs1) {
+    var parts = gs1.split('\x1d'), out = [], set = null;
+    var digitsRun = function (str, i) { var n = 0; while (i + n < str.length && /\d/.test(str[i + n])) n++; return n; };
+    parts.forEach(function (part, pi) {
+      var i = 0;
+      if (pi === 0) { set = digitsRun(part, 0) >= 2 ? 'C' : 'B'; out.push(set === 'C' ? 105 : 104, 102); }
+      else out.push(102);
+      while (i < part.length) {
+        var run = digitsRun(part, i);
+        if (run >= 4 || (run >= 2 && set === 'C')) {
+          if (set !== 'C') { out.push(99); set = 'C'; }
+          var even = run - (run % 2);
+          for (var k = 0; k < even; k += 2) out.push(+part.substr(i + k, 2));
+          i += even;
+        } else {
+          if (set !== 'B') { out.push(100); set = 'B'; }
+          out.push(part.charCodeAt(i) - 32); i++;
+        }
+      }
+    });
+    var sum = out[0]; for (var j = 1; j < out.length; j++) sum += out[j] * j;
+    out.push(sum % 103, 106);
+    return out;
+  }
+  function drawGS1_128(ctx, gs1, x0, y0, maxW, h) {
+    var codes = c128Codes(gs1), mods = 0;
+    codes.forEach(function (c) { C128[c].split('').forEach(function (w) { mods += +w; }); });
+    var m = Math.max(1, Math.floor(maxW / (mods + 20))), x = x0 + Math.floor((maxW - m * (mods + 20)) / 2) + 10 * m;
+    ctx.fillStyle = '#000';
+    codes.forEach(function (c) { var bar = true; C128[c].split('').forEach(function (w) { if (bar) ctx.fillRect(x, y0, m * w, h); x += m * w; bar = !bar; }); });
+    return m;
+  }
+
   function frDate(iso) { return iso ? iso.split('-').reverse().join('/') : ''; }
   function fit(ctx, text, maxW, size, weight, family) {
     var s = size; do { ctx.font = weight + ' ' + s + 'px ' + family; s -= 2; } while (ctx.measureText(text).width > maxW && s > 14);
   }
   /** Dessine une étiquette nette à partir des informations lues. info : { model, ref, sn, exp, mfg, gtin } */
-  function drawLabel(info) {
+  // Code-barres des étiquettes recréées : 'dm' (Data Matrix), 'lin' (GS1-128, UDI linéaire) ou 'both' (réglage de l'app)
+  function labelCodeMode() { try { var v = localStorage.getItem('mp_label_code'); return (v === 'dm' || v === 'lin' || v === 'both') ? v : 'both'; } catch (e) { return 'both'; } }
+  function drawLabel(info, mode) {
     info = Object.assign({}, info);
     if (!info.gtin && info.model && typeof window.gtinForModel === 'function') info.gtin = window.gtinForModel(info.model) || '';
-    var raw = gs1Raw(info), DMW = raw ? 330 : 0;
-    var CW = 1200, W = CW + DMW, H = 430, F = '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    var raw = gs1Raw(info); mode = mode || labelCodeMode();
+    var withDM = !!raw && mode !== 'lin', withLin = !!raw && mode !== 'dm';
+    var DMW = withDM ? 330 : 0, LINH = withLin ? 190 : 0;
+    var CW = 1200, W = CW + DMW, H = 430 + LINH, F = '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif';
     var c = document.createElement('canvas'); c.width = W; c.height = H;
     var x = c.getContext('2d');
     x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
@@ -282,10 +323,12 @@
     field('SN', info.sn, 610, 110);
     field('EXP', frDate(info.exp), 610, 200);
     if (info.mfg) field('FAB', frDate(info.mfg), 610, 290);
-    var udi = gs1Text(info);
-    if (udi) { fit(x, udi, CW - 80, 24, '500', F); x.fillText(udi, 52, 356); }
-    x.font = 'italic 500 22px ' + F; x.fillStyle = '#444'; x.fillText('Étiquette recréée d’après les codes-barres de la boîte', 52, 394);
-    if (raw) { var side = drawDataMatrix(x, raw, CW, 60, 290); if (!side) { x.fillStyle = '#fff'; x.fillRect(CW, 40, DMW - 30, 350); } }
+    var udi = gs1Text(info), yUdi = 356;
+    if (withLin) { drawGS1_128(x, raw, 40, 330, CW + DMW - 80, 150); yUdi = 330 + 150 + 38; }
+    x.fillStyle = '#000';
+    if (udi) { fit(x, udi, (withLin ? W : CW) - 100, 26, '600', F); var tw = x.measureText(udi).width; x.fillText(udi, withLin ? (W - tw) / 2 : 52, yUdi); }
+    x.font = 'italic 500 22px ' + F; x.fillStyle = '#444'; x.fillText('Étiquette recréée d’après les codes-barres de la boîte', 52, yUdi + 38);
+    if (withDM) drawDataMatrix(x, raw, CW, 50, 280);
     return c;
   }
 

@@ -608,6 +608,18 @@ details.fold>.in{padding:0 18px 18px}
     <div class="msg" id="rs-msg"></div>
   </div>
 
+  <div class="card-title" style="margin:24px 4px 10px">🏷️ Étiquettes recréées</div>
+  <div class="app-card stack">
+    <p class="help">Code-barres dessiné sur les étiquettes que l'appli recrée (option « Boîte », codes séparés…). Les deux contiennent les mêmes informations UDI (référence, péremption, n° de série).</p>
+    <select id="lbl-code" onchange="try{localStorage.setItem('mp_label_code',this.value)}catch(e){} document.getElementById('lbl-msg').textContent='✅ Enregistré : s\'applique aux prochaines étiquettes recréées.'">
+      <option value="both">Data Matrix + code UDI linéaire (GS1-128)</option>
+      <option value="dm">Data Matrix seulement</option>
+      <option value="lin">Code UDI linéaire (GS1-128) seulement</option>
+    </select>
+    <div class="msg" id="lbl-msg"></div>
+  </div>
+  <script>try{ const v=localStorage.getItem('mp_label_code'); if(v) document.getElementById('lbl-code').value=v; }catch(e){}</script>
+
   <div class="card-title" style="margin:24px 4px 10px">📱 Stockage &amp; hors ligne</div>
   <div class="app-card">
     <div id="st-box"><div style="color:var(--text-muted);font-size:13px">Calcul…</div></div>
