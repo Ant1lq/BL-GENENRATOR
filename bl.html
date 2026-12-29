@@ -3477,7 +3477,7 @@ function removeBg(src,sens){
             // Code linéaire : on cherche d'abord l'étiquette entière collée sur la boîte (zone blanche autour du code).
             const boxRegion = (band && !bc.plain) ? labelBoxByRegion(res.base, bc) : null;
             // Étiquette recréée : codes séparés, ou boîte dont l'étiquette n'a pas pu être délimitée
-            const recreate = bc.plain || (!boxRegion && (currentScanScope === 'BOX' || (band && bc.model && listSondes.includes(bc.model))));
+            const recreate = bc.plain || currentScanScope === 'BOX' || (!boxRegion && band && bc.model && listSondes.includes(bc.model)); // option « boîte » : étiquette recréée par défaut (photo d'un toucher)
             let img = null;
             try {
                 if (recreate) img = LabelScan.drawLabel({ model: bc.model, ref: bc.ref || refsMap[bc.model] || '', sn: bc.sn, exp: bc.exp, mfg: bc.mfg, gtin: bc.gtin }).toDataURL('image/jpeg', 0.9);
@@ -3567,7 +3567,7 @@ function removeBg(src,sens){
         picked.forEach(it => {
             const known = !!it.model, model = it.model || listDefis[0];
             if (known && it.bc.gtin && !it.bc.model) learnGtinModel(it.bc.gtin, model); // cette référence sera reconnue seule la prochaine fois
-            basketItems.push({ type: typeOfModel(model), model, sn: it.bc.sn, exp: it.bc.exp || '', stock, reno: "centre", img: it.img, gtin: it.bc.gtin || undefined, bcSn: it.bc.sn });
+            basketItems.push({ type: typeOfModel(model), model, sn: it.bc.sn, exp: it.bc.exp || '', stock, reno: "centre", img: it.img, recreated: !!it.recreate, gtin: it.bc.gtin || undefined, bcSn: it.bc.sn });
             if ((!known || !it.bc.exp) && firstIncomplete < 0) firstIncomplete = basketItems.length - 1;
         });
         hideFastPanel();
@@ -3868,7 +3868,7 @@ function removeBg(src,sens){
 
         basketItems.push({
             type: detectedType, model: matchedModel || listDefis[0], 
-            sn: sn, exp: exp, stock: `Stock du ${document.getElementById('inC').value || "centre"}`, reno: "centre", img: snapshot,
+            sn: sn, exp: exp, stock: `Stock du ${document.getElementById('inC').value || "centre"}`, reno: "centre", img: boxLabelImg(snapshot, matchedModel, sn, exp, bc), recreated: currentScanScope === 'BOX' && !!(matchedModel && sn), photo: snapshot,
             gtin: bc ? bc.gtin : undefined, bcSn: (bc && bc.sn) ? bc.sn : undefined
         });
         renderBasket();
@@ -3876,6 +3876,12 @@ function removeBg(src,sens){
         applyStockTo([idx]).then(() => { if (!matchedModel || !sn || !exp) openManualAddModal(idx); });
     }
 
+    // Option « boîte » : l'étiquette recréée (avec son code Data Matrix) remplace la photo dès que le modèle et le n° de série sont connus
+    function boxLabelImg(snapshot, model, sn, exp, bc) {
+        if (currentScanScope !== 'BOX' || !model || !sn) return snapshot;
+        try { return LabelScan.drawLabel({ model, ref: (bc && bc.ref) || refsMap[model] || '', sn, exp: exp || '', mfg: bc && bc.mfg, gtin: bc && bc.gtin }).toDataURL('image/jpeg', 0.9); }
+        catch (e) { console.error(e); return snapshot; }
+    }
     function parseSondeText(text, snapshot, bc) {
         if (bc && bc.model && (listDefis.includes(bc.model) || listPaces.includes(bc.model))) return parseBoitierText(text, snapshot, bc);
         let normalizedText = text.toUpperCase().replace(/[\n\r]/g, " ").replace(/\s+/g, " ");
@@ -3886,7 +3892,7 @@ function removeBg(src,sens){
 
         basketItems.push({
             type: "SONDE", model: matchedModel || listSondes[0], 
-            sn: sn, exp: exp, stock: `Stock du ${document.getElementById('inC').value || "centre"}`, reno: "centre", img: snapshot,
+            sn: sn, exp: exp, stock: `Stock du ${document.getElementById('inC').value || "centre"}`, reno: "centre", img: boxLabelImg(snapshot, matchedModel, sn, exp, bc), recreated: currentScanScope === 'BOX' && !!(matchedModel && sn), photo: snapshot,
             gtin: bc ? bc.gtin : undefined, bcSn: (bc && bc.sn) ? bc.sn : undefined
         });
         renderBasket();
@@ -3998,6 +4004,10 @@ function removeBg(src,sens){
             gtin: temporaryModalBc ? temporaryModalBc.gtin : undefined, bcSn: temporaryModalBc ? temporaryModalBc.sn : undefined,
             echec: document.getElementById('man-type').value === 'SONDE' && document.getElementById('man-echec').checked
         };
+        const prev = idx > -1 ? basketItems[idx] : null;
+        if (prev && prev.recreated && itemData.model && itemData.sn) {
+            try { itemData.img = LabelScan.drawLabel({ model: itemData.model, ref: refsMap[itemData.model] || '', sn: itemData.sn, exp: itemData.exp, gtin: itemData.gtin }).toDataURL('image/jpeg', 0.9); itemData.recreated = true; itemData.photo = prev.photo; } catch (e) { console.error(e); }
+        }
         if (itemData.gtin) learnGtinModel(itemData.gtin, itemData.model); // la prochaine étiquette de cette référence sera reconnue seule
         if (idx > -1) basketItems[idx] = itemData; else basketItems.push(itemData);
         closeManualModal(); renderBasket();
